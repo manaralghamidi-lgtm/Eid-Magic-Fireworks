@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="ar">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Eid Magic & Fireworks</title>
+    <style>
+        body { margin: 0; overflow: hidden; background: #020205; font-family: sans-serif; }
+        #ui-panel { position: absolute; top: 20px; left: 20px; z-index: 10; background: rgba(0,0,0,0.8); padding: 15px; border-radius: 12px; color: white; border: 1px solid #ff0077; }
+        canvas#video-overlay { position: absolute; bottom: 20px; right: 20px; width: 200px; border: 2px solid #ff0077; border-radius: 8px; transform: scaleX(-1); background: #000; }
+        #status { color: #ff0077; font-weight: bold; margin-top: 5px; font-size: 14px; }
+        video#webcam { display: none; }
+    </style>
+</head>
+<body>
+
+<div id="ui-panel">
+    <h2 style="margin:0;">🎆 احتفال العيد التفاعلي</h2>
+    <div id="status">جاري تشغيل الكاميرا...</div>
+    <p style="font-size: 12px; opacity: 0.8;">اغلق يدك لتظهر العبارة، افتحها للألعاب النارية!</p>
+</div>
+
+<video id="webcam" playsinline></video>
+<canvas id="video-overlay"></canvas>
+
+<script type="importmap">
+{
+    "imports": {
+        "three": "https://unpkg.com/three@0.160.0/build/three.module.js"
+    }
+}
+</script>
+
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+
+<script type="module">
+import * as THREE from 'three';
+
+let scene, camera, renderer, particleSystem;
+const PARTICLE_COUNT = 20000;
+let targetPositions = [];
+let handOpenness = 1;
+let fireworks = [];
+
+function init() {
+    scene = new THREE.Scene();
+    camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+    camera.position.z = 5;
+
+    renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    document.body.appendChild(renderer.domElement);
+
+    // الجزيئات الأساسية
+    const geometry = new THREE.BufferGeometry();
+    const positions = new Float32Array(PARTICLE_COUNT * 3);
+    for (let i = 0; i < PARTICLE_COUNT * 3; i++) positions[i] = (Math.random() - 0.5) * 20;
+
+    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    const material = new THREE.PointsMaterial({
+        size: 0.025,
+        color: 0x00ffff,
+        transparent: true,
+        blending: THREE.AdditiveBlending
+    });
+
+    particleSystem = new THREE.Points(geometry, material);
+    scene.add(particleSystem);
+
+    createTextField("EID MUBARAK");
+}
+
+function createTextField(text) {
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d');
+    canvas.width = 800;
+    canvas.height = 200;
+    ctx.fillStyle = 'white';
+    ctx.font = 'bold 100px Tahoma'; 
+    ctx.textAlign = 'center';
+    ctx.fillText(text, 400, 120);
+
+    const data = ctx.getImageData(0, 0, 800, 200).data;
+    targetPositions = [];
+    for (let y = 0; y < 200; y += 2) {
+        for (let x = 0; x < 800; x += 2) {
+            if (data[(y * 800 + x) * 4 + 3] > 128) {
+                targetPositions.push({
+                    x: (x - 400) * 0.015,
+                    y: (100 - y) * 0.015,
+                    z: (Math.random() - 0.5) * 0.5
+                });
+            }
+        }
+    }
+}
+
+function launchFirework() {
+    const color = new THREE.Color(`hsl(${Math.random() * 360}, 100%, 60%)`);
+    const geo = new THREE.BufferGeometry();
+    const pos = new Float32Array(300 * 3);
+    const vel = [];
+    
+    const origin = new THREE.Vector3((Math.random()-0.5)*10, (Math.random()-0.5)*5, -2);
+    
+    for(let i=0; i<300; i++) {
+        pos[i*3] = origin.x; pos[i*3+1] = origin.y; pos[i*3+2] = origin.z;
+        const theta = Math.random() * Math.PI * 2;
+        const phi = Math.random() * Math.PI;
+        const speed = 0.05 + Math.random() * 0.1;
+        vel.push(new THREE.Vector3(Math.sin(phi)*Math.cos(theta)*speed, Math.sin(phi)*Math.sin(theta)*speed, Math.cos(phi)*speed));
+    }
+    
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    const mat = new THREE.PointsMaterial({ size: 0.05, color: color, transparent: true, blending: THREE.AdditiveBlending });
+    const fw = new THREE.Points(geo, mat);
+    
+    scene.add(fw);
+    fireworks.push({ mesh: fw, velocities: vel, life: 1.0 });
+}
+
+
+const videoElement = document.getElementById('webcam');
+const canvasElement = document.getElementById('video-overlay');
+const canvasCtx = canvasElement.getContext('2d');
+let lastHandState = 'open';
+
+const hands = new Hands({locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`});
+hands.setOptions({ maxNumHands: 1, modelComplexity: 1, minDetectionConfidence: 0.6 });
+
+hands.onResults((results) => {
+    canvasCtx.clearRect(0, 0, canvasElement.width, canvasElement.height);
+    if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+        document.getElementById('status').innerText = "تم رصد اليد ";
+        const lm = results.multiHandLandmarks[0];
+        
+  
+        const dist = Math.hypot(lm[8].x - lm[0].x, lm[8].y - lm[0].y);
+        
+        const targetOpenness = dist > 0.25 ? 1 : 0;
+        handOpenness += (targetOpenness - handOpenness) * 0.1;
+
+      
+        if (targetOpenness === 1 && lastHandState === 'closed') {
+            launchFirework(); launchFirework();
+        }
+        lastHandState = targetOpenness === 1 ? 'open' : 'closed';
+    }
+});
+
+const cameraUtils = new Camera(videoElement, {
+    onFrame: async () => { await hands.send({image: videoElement}); },
+    width: 640, height: 480
+});
+cameraUtils.start();
+
+
+function animate() {
+    requestAnimationFrame(animate);
+    const positions = particleSystem.geometry.attributes.position.array;
+
+    for (let i = 0; i < PARTICLE_COUNT; i++) {
+        const i3 = i * 3;
+        const target = targetPositions[i % targetPositions.length];
+        
+ 
+        const tx = THREE.MathUtils.lerp(target.x, (Math.random()-0.5)*15, handOpenness);
+        const ty = THREE.MathUtils.lerp(target.y, (Math.random()-0.5)*15, handOpenness);
+        const tz = THREE.MathUtils.lerp(target.z, (Math.random()-0.5)*15, handOpenness);
+
+        positions[i3] += (tx - positions[i3]) * 0.12;
+        positions[i3+1] += (ty - positions[i3+1]) * 0.12;
+        positions[i3+2] += (tz - positions[i3+2]) * 0.12;
+    }
+    particleSystem.geometry.attributes.position.needsUpdate = true;
+
+
+    fireworks.forEach((fw, idx) => {
+        const pos = fw.mesh.geometry.attributes.position.array;
+        fw.life -= 0.01;
+        fw.mesh.material.opacity = fw.life;
+        for(let i=0; i<300; i++) {
+            pos[i*3] += fw.velocities[i].x;
+            pos[i*3+1] += fw.velocities[i].y;
+            pos[i*3+2] += fw.velocities[i].z;
+            fw.velocities[i].y -= 0.001; 
+        }
+        fw.mesh.geometry.attributes.position.needsUpdate = true;
+        if(fw.life <= 0) {
+            scene.remove(fw.mesh);
+            fireworks.splice(idx, 1);
+        }
+    });
+
+    renderer.render(scene, camera);
+}
+
+init();
+animate();
+
+window.addEventListener('resize', () => {
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+});
+</script>
+</body>
+</html>
